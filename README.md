@@ -1,3 +1,72 @@
+# DXVK for WoW 3.3.5a, with TRPB's transparency patches
+
+[DXVK](https://github.com/doitsujin/dxvk) v3.2 with the transparency patches from
+[TRPB's fork](https://github.com/TRPB/dxvk) (v3.1.1.1), plus `dxvk.conf` settings for
+World of Warcraft 3.3.5a (32-bit, Direct3D 9).
+
+**What it does:** with these settings and MSAA on, the world is shaded per sample (smoother
+edges on grass and leaves), while fire, glow, spell effects, smoke and dust skip that extra cost.
+
+## Quick start
+
+1. Get `x32/d3d9.dll` from the [Releases](../../releases) page, or build it as described in
+   [Build instructions](#build-instructions), and copy it next to `Wow.exe`.
+   Use the 32-bit DLL: WoW 3.3.5a is a 32-bit game, so the 64-bit one will not work.
+2. In the same folder, create a file named `dxvk.conf` with these lines:
+
+```
+d3d9.forceSampleRateShading = true
+dxvk.transparentSkipSampleShading = true
+dxvk.transparentMipBias = 0
+dxvk.particleSkipSampleShading = true
+dxvk.particleSkipAlphaTested = false
+```
+
+3. **Turn on MSAA** in WoW's video options (Multisampling). Without MSAA these settings do nothing.
+
+## What each line does
+
+| Line | Effect |
+|---|---|
+| `d3d9.forceSampleRateShading` | Shades every MSAA sample, not just every pixel. Smoother edges on grass, leaves and fences, at a high GPU cost. |
+| `dxvk.transparentSkipSampleShading` | Skips that for additive and multiplicative effects: fire, glow, spells. |
+| `dxvk.transparentMipBias` | Adds no extra texture blur to those effects. |
+| `dxvk.particleSkipSampleShading` | Skips it too for soft particles such as smoke and dust. |
+| `dxvk.particleSkipAlphaTested` | Keeps grass and other alpha-tested textures out of the particle rule, so their edges stay smooth. |
+
+## Notes
+
+- Needs a GPU and driver with Vulkan support.
+- You can also force MSAA with `d3d9.forceSwapchainMSAA` instead of the in-game option.
+- Variable rate shading (`dxvk.transparentShadingRate`, `dxvk.particleShadingRate`) stays at
+  the default `1x1`, so effects are still shaded at full resolution. It also needs
+  `VK_KHR_fragment_shading_rate`; without it, those options are ignored.
+- Every option is described in [`dxvk.conf`](dxvk.conf).
+- Online servers: read [Online multi-player games](#online-multi-player-games) below.
+  **Use at your own risk.**
+
+## What changed compared to DXVK v3.2
+
+- Per-sample shading can be skipped, and variable rate shading applied, on transparent passes
+  and particles, through the `dxvk.transparent*` and `dxvk.particle*` options.
+- `d3d9.forceSwapchainMSAA` is back. Upstream DXVK removed it.
+- A fix in [dxbc-spirv](https://github.com/doitsujin/dxbc-spirv) for shader inputs that have no
+  interpolation mode, which can be hit when sample rate shading is forced.
+
+With no `dxvk.conf`, Direct3D 9 games render the same as with upstream DXVK v3.2.
+
+## Credits
+
+- DXVK: Philip Rebohle and contributors, [doitsujin/dxvk](https://github.com/doitsujin/dxvk).
+- The transparency patches: Tom Butler, [TRPB/dxvk](https://github.com/TRPB/dxvk). Each ported
+  commit names the original one.
+
+DXVK is released under the zlib license; see [LICENSE](LICENSE).
+
+*The original DXVK README follows.*
+
+---
+
 # DXVK
 
 A Vulkan-based translation layer for Direct3D 8/9/10/11 which allows running 3D applications on Linux using Wine.
