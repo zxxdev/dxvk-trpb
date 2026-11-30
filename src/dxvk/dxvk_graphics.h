@@ -124,6 +124,13 @@ namespace dxvk {
 
     VkImageAspectFlags                              feedbackLoop = 0u;
 
+    // VK_KHR_fragment_shading_rate pipeline-level rate. Defaults to {1,1}
+    // (per-pixel). Set to {2,2} for additive/multiplicative blend passes
+    // (fire/glow/smoke). The pipeline is forced off the graphics-pipeline-
+    // library fast path because VRS state is part of pre-rasterization
+    // state and our decision is per-pipeline.
+    VkExtent2D                                      shadingRate = { 1u, 1u };
+
     bool eq(const DxvkGraphicsPipelineFragmentOutputState& other) const;
 
     size_t hash() const;
@@ -242,6 +249,7 @@ namespace dxvk {
     DxvkGraphicsPipelineShaderState();
 
     DxvkGraphicsPipelineShaderState(
+      const DxvkDevice*                     device,
       const DxvkGraphicsPipelineShaders&    shaders,
       const DxvkGraphicsPipelineStateInfo&  state);
 
@@ -258,6 +266,7 @@ namespace dxvk {
   private:
 
     DxvkShaderLinkage getLinkage(
+      const DxvkDevice*                     device,
       const DxvkGraphicsPipelineShaders&    shaders,
       const Rc<DxvkShader>&                 shader,
       const DxvkGraphicsPipelineStateInfo&  state);
@@ -454,7 +463,7 @@ namespace dxvk {
       const DxvkGraphicsPipelineShaders&      shaders,
       const DxvkGraphicsPipelineStateInfo&    state,
             uint32_t                          specConstantMask)
-    : shState(shaders, state),
+    : shState(device, shaders, state),
       dyState(device, state, shaders),
       viState(device, state, shaders),
       prState(device, state, shaders),
