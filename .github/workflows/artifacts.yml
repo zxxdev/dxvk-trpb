@@ -18,13 +18,13 @@ jobs:
     
     - name: Checkout code
       id: checkout-code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         submodules: recursive
         fetch-depth: 0
 
     - name: Setup problem matcher
-      uses: Joshua-Ashton/gcc-problem-matcher@master
+      uses: Joshua-Ashton/gcc-problem-matcher@01faa9c0ca41800cfb01516283a0d1c561cdd2f1 # master, 2026-05-11
 
     - name: Build release
       id: build-release
@@ -36,7 +36,7 @@ jobs:
 
     - name: Upload artifacts
       id: upload-artifacts
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: dxvk-win-${{ env.VERSION_NAME }}
         path: build/dxvk-${{ env.VERSION_NAME }}
@@ -51,13 +51,13 @@ jobs:
     steps:
     - name: Checkout code
       id: checkout-code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         submodules: recursive
         fetch-depth: 0
 
     - name: Setup problem matcher
-      uses: Joshua-Ashton/gcc-problem-matcher@master
+      uses: Joshua-Ashton/gcc-problem-matcher@01faa9c0ca41800cfb01516283a0d1c561cdd2f1 # master, 2026-05-11
 
     - name: Build release
       id: build-release
@@ -69,7 +69,7 @@ jobs:
 
     - name: Upload artifacts
       id: upload-artifacts
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: dxvk-native-${{ env.VERSION_NAME }}
         path: build/dxvk-native-${{ env.VERSION_NAME }}.tar.gz
@@ -86,7 +86,7 @@ jobs:
           echo "VERSION_NAME=${GITHUB_REF##*/}-${GITHUB_SHA##*/}" >> $GITHUB_ENV
 
       - name: Merge Artifacts
-        uses: actions/upload-artifact/merge@v7
+        uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dxvk-${{ env.VERSION_NAME }}
           pattern: dxvk*
