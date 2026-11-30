@@ -15,6 +15,7 @@ edges on grass and leaves), while fire, glow, spell effects, smoke and dust skip
 2. In the same folder, create a file named `dxvk.conf` with these lines:
 
 ```
+# TRPB settings for WoW 3.3.5a
 d3d9.forceSampleRateShading = true
 dxvk.transparentSkipSampleShading = true
 dxvk.transparentMipBias = 0
