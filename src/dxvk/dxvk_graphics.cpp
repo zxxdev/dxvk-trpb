@@ -266,6 +266,138 @@ namespace dxvk {
   }
 
 
+  // Transparency-pass classification for the selective VRS / SRS-skip /
+  // mip-bias optimizations. A pipeline can be either additive (older,
+  // wider-coverage signal — fire/glow/multiplicative bloom) or a
+  // soft-alpha particle (heuristic — smoke/dust/light shafts), but not
+  // both. Pipelines that fit neither class are unaffected.
+  struct TransparencyClass {
+    bool isAdditive  = false;
+    bool isSoftAlpha = false;
+  };
+
+  // Classify a pipeline by its blend + attachment state.
+  //
+  //   isAdditive   — dst=ONE with src in {ONE, SRC_ALPHA} (additive), or
+  //                  src=DST_COLOR with dst=ZERO (multiplicative). Covers
+  //                  fire/glow/spell effects and additive bloom.
+  //
+  //   isSoftAlpha  — standard alpha-blend (SrcAlpha+InvSrcAlpha) or
+  //                  premultiplied alpha (One+InvSrcAlpha) on a pipeline
+  //                  that has a depth-stencil attachment and is rendered
+  //                  multisampled. The DS-attachment requirement
+  //                  excludes UI/text rendering directly to a swapchain
+  //                  with no DS; the multisample requirement excludes
+  //                  1x UI overlays. Depth-test/write would be the
+  //                  cleaner discriminator but isn't available — those
+  //                  are dynamic state in this codebase. Necessarily
+  //                  heuristic; opt-in via dxvk.particle* options.
+  //
+  // Additive wins if both could match on a multi-RT pipeline (rare),
+  // since it's the better-tested classification.
+  static TransparencyClass classifyTransparencyPass(
+      const DxvkDevice*                    device,
+      const DxvkGraphicsPipelineStateInfo& state) {
+    TransparencyClass cls;
+
+    // Soft-alpha eligibility from non-blend state. A DS attachment
+    // implies depth participation (not a pure UI pass); MSAA implies
+    // world-pass rendering.
+    bool hasDepthAttachment = state.rt.getDepthStencilFormat() != VK_FORMAT_UNDEFINED;
+    auto effectiveSamples = state.ms.sampleCount()
+      ? state.ms.sampleCount() : state.rs.sampleCount();
+    bool multisampled = effectiveSamples > VK_SAMPLE_COUNT_1_BIT;
+
+    // d3d9 alpha-test gate, opt-in via dxvk.particleSkipAlphaTested.
+    //
+    // The d3d9 frontend stores the active VkCompareOp for alpha-test
+    // in D3D9SpecData::alphaTest bits 0..3 (spec constant dword 0,
+    // bits 0..3 — see src/d3d9/d3d9_state.h D3D9SpecData). When
+    // alpha-test is disabled it writes VK_COMPARE_OP_ALWAYS. An op
+    // other than ALWAYS means the pipeline is alpha-tested — which
+    // could be either a foliage cutout (WoW 3.3.5a grass: alpha-test
+    // for the hard edge + alpha-blend for soft fringe, writes depth)
+    // or a soft particle with a "discard fully transparent"
+    // optimization (Freelancer 2003 smoke: alpha-test discards
+    // alpha==0 pixels, does not write depth). The two are
+    // indistinguishable from static state because depth-write is
+    // dynamic state in this codebase.
+    //
+    // Default (skip=false) excludes alpha-tested pipelines so foliage
+    // stays on per-sample shading. Games whose smoke uses the
+    // discard-transparent pattern set skip=true to opt those in.
+    //
+    // dword 0 reads as 0 when the FS doesn't reference any dword-0
+    // spec constants (always on d3d11, sometimes on d3d9). Treated
+    // as "no signal" — fall through to the DS+MSAA gate regardless
+    // of this option.
+    bool includeAlphaTested = device->config().particleSkipAlphaTested;
+    bool alphaTestActive = false;
+    if (!includeAlphaTested) {
+      uint32_t specDword0 = state.sc.specConstants[0];
+      uint32_t alphaCmp = specDword0 & 0xfu;
+      alphaTestActive = specDword0 != 0u
+                     && alphaCmp != uint32_t(VK_COMPARE_OP_ALWAYS);
+    }
+
+    bool softAlphaEligible = hasDepthAttachment && multisampled && !alphaTestActive;
+
+    for (uint32_t i = 0; i < MaxNumRenderTargets; i++) {
+      if (!state.rt.getColorFormat(i) || !state.omBlend[i].blendEnable())
+        continue;
+
+      VkBlendFactor src = state.omBlend[i].srcColorBlendFactor();
+      VkBlendFactor dst = state.omBlend[i].dstColorBlendFactor();
+
+      bool additive = dst == VK_BLEND_FACTOR_ONE
+                   && (src == VK_BLEND_FACTOR_ONE || src == VK_BLEND_FACTOR_SRC_ALPHA);
+      bool multiplicative = src == VK_BLEND_FACTOR_DST_COLOR
+                         && dst == VK_BLEND_FACTOR_ZERO;
+
+      if (additive || multiplicative) {
+        cls.isAdditive = true;
+        continue;
+      }
+
+      bool alphaBlend = dst == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+                     && (src == VK_BLEND_FACTOR_SRC_ALPHA || src == VK_BLEND_FACTOR_ONE);
+      if (alphaBlend && softAlphaEligible)
+        cls.isSoftAlpha = true;
+    }
+
+    if (cls.isAdditive)
+      cls.isSoftAlpha = false;
+
+    return cls;
+  }
+
+  // Validate a requested shading rate against device support. Returns
+  // {1,1} when VRS isn't supported, the requested rate is unset, or it
+  // exceeds the hardware max.
+  static VkExtent2D clampShadingRateToHw(const DxvkDevice* device, VkExtent2D rate) {
+    if (!device->features().khrFragmentShadingRate.pipelineFragmentShadingRate)
+      return { 1u, 1u };
+    if (rate.width <= 1u && rate.height <= 1u)
+      return { 1u, 1u };
+    VkExtent2D maxSize = device->properties().khrFragmentShadingRate.maxFragmentSize;
+    if (rate.width > maxSize.width || rate.height > maxSize.height)
+      return { 1u, 1u };
+    return rate;
+  }
+
+  // Pick + validate the shading rate for a classified transparency
+  // pass. {1,1} if neither class matches or the chosen config rate is
+  // off / unsupported.
+  static VkExtent2D effectiveShadingRateFor(const DxvkDevice* device,
+                                             const TransparencyClass& cls) {
+    if (cls.isAdditive)
+      return clampShadingRateToHw(device, device->config().transparentShadingRate);
+    if (cls.isSoftAlpha)
+      return clampShadingRateToHw(device, device->config().particleShadingRate);
+    return { 1u, 1u };
+  }
+
+
   DxvkGraphicsPipelineFragmentOutputState::DxvkGraphicsPipelineFragmentOutputState() {
 
   }
@@ -292,6 +424,11 @@ namespace dxvk {
     cbInfo.logicOp        = state.om.logicOp();
 
     feedbackLoop = state.om.feedbackLoop();
+
+    // Classify the pipeline once; drives VRS rate selection, the
+    // sampleShadingEnable gate, and (in DxvkGraphicsPipelineShaderState::
+    // getLinkage) the SampleRateShading SPIR-V strip + mip-bias rewrite.
+    TransparencyClass transparencyClass = classifyTransparencyPass(device, state);
 
     // Dual-source blending can only write to one render target
     uint32_t rtCount = state.useDualSourceBlending() ? 1u : uint32_t(MaxNumRenderTargets);
@@ -378,7 +515,25 @@ namespace dxvk {
 
     msInfo.rasterizationSamples = state.determineRasterSamples(useMixedSamples);
 
-    if (shaders.fs && shaders.fs->metadata().flags.test(DxvkShaderFlag::HasSampleRateShading)) {
+    // Resolve the effective VRS rate from config + hardware support for
+    // this pipeline's class. {1,1} means "disabled" (off / unsupported /
+    // clamped by hw, or pipeline matches no transparency class).
+    VkExtent2D effectiveRate = effectiveShadingRateFor(device, transparencyClass);
+    bool vrsActive = effectiveRate.width > 1u || effectiveRate.height > 1u;
+
+    // Per-sample shading is skipped on classified transparency pipelines
+    // when the matching config knob is on. Pairs with the
+    // SampleRateShading capability strip in the FS (see
+    // DxvkGraphicsPipelineShaderState::getLinkage) and is required for
+    // VRS coarsening to actually take effect when the FS originally
+    // declared SampleRateShading. Pipelines outside the classifier keep
+    // per-sample shading on so alpha-tested foliage / text / UI stay
+    // sharp.
+    const auto& cfg = device->config();
+    bool skipSampleShading
+       = (transparencyClass.isAdditive  && cfg.transparentSkipSampleShading)
+      || (transparencyClass.isSoftAlpha && cfg.particleSkipSampleShading);
+    if (shaders.fs && shaders.fs->metadata().flags.test(DxvkShaderFlag::HasSampleRateShading) && !skipSampleShading) {
       msInfo.sampleShadingEnable  = VK_TRUE;
       msInfo.minSampleShading     = 1.0f;
     }
@@ -388,6 +543,10 @@ namespace dxvk {
       rtSamples.colorAttachmentCount = rtInfo.colorAttachmentCount;
       rtSamples.pColorAttachmentSamples = rtSampleCounts.data();
     }
+
+    // Pipeline-level fragment shading rate (dxvk.{transparent,particle}ShadingRate).
+    if (vrsActive)
+      shadingRate = effectiveRate;
 
     // Alpha to coverage is not supported with sample mask exports.
     cbUseDynamicAlphaToCoverage = !shaders.fs || !shaders.fs->metadata().flags.test(DxvkShaderFlag::ExportsSampleMask);
@@ -419,7 +578,9 @@ namespace dxvk {
            && msSampleMask                    == other.msSampleMask
            && cbUseDynamicBlendConstants      == other.cbUseDynamicBlendConstants
            && cbUseDynamicAlphaToCoverage     == other.cbUseDynamicAlphaToCoverage
-           && feedbackLoop                    == other.feedbackLoop;
+           && feedbackLoop                    == other.feedbackLoop
+           && shadingRate.width               == other.shadingRate.width
+           && shadingRate.height              == other.shadingRate.height;
 
     for (uint32_t i = 0; i < rtInfo.colorAttachmentCount && eq; i++) {
       eq = rtColorFormats[i] == other.rtColorFormats[i]
@@ -462,6 +623,8 @@ namespace dxvk {
     hash.add(uint32_t(cbUseDynamicBlendConstants));
     hash.add(uint32_t(cbUseDynamicAlphaToCoverage));
     hash.add(uint32_t(feedbackLoop));
+    hash.add(uint32_t(shadingRate.width));
+    hash.add(uint32_t(shadingRate.height));
 
     for (uint32_t i = 0; i < rtInfo.colorAttachmentCount; i++)
       hash.add(uint32_t(rtColorFormats[i]));
@@ -863,13 +1026,14 @@ namespace dxvk {
 
 
   DxvkGraphicsPipelineShaderState::DxvkGraphicsPipelineShaderState(
+    const DxvkDevice*                     device,
     const DxvkGraphicsPipelineShaders&    shaders,
     const DxvkGraphicsPipelineStateInfo&  state)
-  : vsInfo  (getLinkage(shaders, shaders.vs, state)),
-    tcsInfo (getLinkage(shaders, shaders.tcs, state)),
-    tesInfo (getLinkage(shaders, shaders.tes, state)),
-    gsInfo  (getLinkage(shaders, shaders.gs, state)),
-    fsInfo  (getLinkage(shaders, shaders.fs, state)) {
+  : vsInfo  (getLinkage(device, shaders, shaders.vs, state)),
+    tcsInfo (getLinkage(device, shaders, shaders.tcs, state)),
+    tesInfo (getLinkage(device, shaders, shaders.tes, state)),
+    gsInfo  (getLinkage(device, shaders, shaders.gs, state)),
+    fsInfo  (getLinkage(device, shaders, shaders.fs, state)) {
 
   }
 
@@ -895,6 +1059,7 @@ namespace dxvk {
 
 
   DxvkShaderLinkage DxvkGraphicsPipelineShaderState::getLinkage(
+    const DxvkDevice*                     device,
     const DxvkGraphicsPipelineShaders&    shaders,
     const Rc<DxvkShader>&                 shader,
     const DxvkGraphicsPipelineStateInfo&  state) {
@@ -917,6 +1082,32 @@ namespace dxvk {
         if ((fsOutputMask & (1u << i)) && state.writesRenderTarget(i))
           info.rtSwizzles[i] = state.omSwizzle[i].mapping();
       }
+
+      // Classify the pipeline and route to the matching config knobs.
+      // Strip + mip-bias rewrites are useful even without VRS coarsening,
+      // so this is independent of the shading-rate decision.
+      TransparencyClass cls = classifyTransparencyPass(device, state);
+      const auto& cfg = device->config();
+
+      // Strip SampleRateShading. Only meaningful when the PS originally
+      // declared the capability (e.g. via d3d9.forceSampleRateShading).
+      // Paired with sampleShadingEnable=FALSE in FragmentOutputState for
+      // the same pipelines.
+      bool stripSrs
+         = (cls.isAdditive  && cfg.transparentSkipSampleShading)
+        || (cls.isSoftAlpha && cfg.particleSkipSampleShading);
+      if (stripSrs && shaderMeta.flags.test(DxvkShaderFlag::HasSampleRateShading))
+        info.fsStripSampleRateShading = true;
+
+      // Mip-LOD bias rewrite (0.0 disables). Bias is baked into the
+      // linkage so the shader cache keys on the value actually used.
+      float mipBias = 0.0f;
+      if (cls.isAdditive)
+        mipBias = cfg.transparentMipBias;
+      else if (cls.isSoftAlpha)
+        mipBias = cfg.particleMipBias;
+      if (mipBias != 0.0f)
+        info.fsAdditiveMipBias = mipBias;
     }
 
     // Deal with undefined shader inputs
@@ -1253,6 +1444,18 @@ namespace dxvk {
     if (!m_device->canUseGraphicsPipelineLibrary())
       return false;
 
+    // VRS state is pre-rasterization in the GPL split, but our decision
+    // to coarsen the rate depends on per-pipeline blend + depth state
+    // which the pre-rasterization library doesn't see. Force the
+    // monolithic compile path whenever this specific pipeline would
+    // opt into VRS so the shading rate can be baked correctly.
+    {
+      TransparencyClass cls = classifyTransparencyPass(m_device, state);
+      VkExtent2D vrsRate = effectiveShadingRateFor(m_device, cls);
+      if (vrsRate.width > 1u || vrsRate.height > 1u)
+        return false;
+    }
+
     // We do not implement setting certain rarely used render
     // states dynamically since they are generally not used
     bool isLineRendering = DxvkGraphicsPipelinePreRasterizationState::isLineRendering(m_shaders, state);
@@ -1507,6 +1710,17 @@ namespace dxvk {
     if (m_device->canUseDescriptorBuffer())
       flags.flags |= VK_PIPELINE_CREATE_2_DESCRIPTOR_BUFFER_BIT_EXT;
 
+    // Chain VRS state when this pipeline opted into a coarse shading rate.
+    // Combiners are KEEP so per-primitive / per-attachment rates (which we
+    // don't use) won't override the pipeline-level value.
+    VkPipelineFragmentShadingRateStateCreateInfoKHR vrsInfo = { VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR };
+    vrsInfo.fragmentSize    = key.foState.shadingRate;
+    vrsInfo.combinerOps[0]  = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+    vrsInfo.combinerOps[1]  = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+
+    const bool wantsVrs = key.foState.shadingRate.width  != 1u
+                       || key.foState.shadingRate.height != 1u;
+
     VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
     info.stageCount               = stageInfo.getStageCount();
     info.pStages                  = stageInfo.getStageInfos();
@@ -1530,6 +1744,9 @@ namespace dxvk {
 
     if (flags.flags)
       flags.pNext = std::exchange(info.pNext, &flags);
+
+    if (wantsVrs)
+      vrsInfo.pNext = std::exchange(info.pNext, &vrsInfo);
 
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkResult vr = vk->vkCreateGraphicsPipelines(vk->device(), VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
