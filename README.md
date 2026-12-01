@@ -51,8 +51,10 @@ dxvk.particleSkipAlphaTested = false
 - Per-sample shading can be skipped, and variable rate shading applied, on transparent passes
   and particles, through the `dxvk.transparent*` and `dxvk.particle*` options.
 - `d3d9.forceSwapchainMSAA` is back. Upstream DXVK removed it.
-- A fix in [dxbc-spirv](https://github.com/doitsujin/dxbc-spirv) for shader inputs that have no
-  interpolation mode, which can be hit when sample rate shading is forced.
+- A fix in dxbc-spirv for shader inputs that have no interpolation mode, which can be hit when
+  sample rate shading is forced. It lives in
+  [zxxdev/dxbc-spirv](https://github.com/zxxdev/dxbc-spirv/tree/trpb-v3.2) (one commit, based on
+  [TRPB/dxbc-spirv@bbe1e797](https://github.com/TRPB/dxbc-spirv/commit/bbe1e797fd7b358484597589a603d679af01cd45)).
 
 With no `dxvk.conf`, Direct3D 9 games render the same as with upstream DXVK v3.2.
 

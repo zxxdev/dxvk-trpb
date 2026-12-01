@@ -94,8 +94,8 @@ namespace dxvk {
     std::string deviceFilter;
 
     /// Fragment shading rate applied to additive/multiplicative blend
-    /// pipelines (fire/glow/smoke/particles). Defaults to {2,2} (4x FS
-    /// reduction). Values: Off / 1x1 (patch disabled), 2x1 / 1x2 (2x
+    /// pipelines (fire/glow/smoke/particles). Defaults to {1,1} (per-pixel
+    /// shading; 2x2 is a 4x FS reduction). Values: Off / 1x1 (patch disabled), 2x1 / 1x2 (2x
     /// reduction, less visible pixelation), 2x2 (4x reduction), 4x2 /
     /// 2x4 / 4x4 (8x-16x reduction, hardware-dependent and visibly
     /// blocky on small effects). Parsed from "dxvk.transparentShadingRate".

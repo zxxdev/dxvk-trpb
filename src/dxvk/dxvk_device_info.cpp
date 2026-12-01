@@ -997,8 +997,7 @@ namespace dxvk {
       ENABLE_EXT(extFullScreenExclusive, false),
 
       /* Variable rate shading — used to apply coarse shading rate to
-       * heavy transparent passes (fire/smoke/glow) for big perf wins
-       * with minimal visual impact. Only pipelineFragmentShadingRate
+       * heavy transparent passes (fire/smoke/glow). Only pipelineFragmentShadingRate
        * is required; primitive/attachment rates are not used. */
       ENABLE_EXT_FEATURE(khrFragmentShadingRate, pipelineFragmentShadingRate, false),
 
