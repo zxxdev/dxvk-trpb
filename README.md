@@ -43,6 +43,9 @@ dxvk.particleSkipAlphaTested = false
   the default `1x1`, so effects are still shaded at full resolution. It also needs
   `VK_KHR_fragment_shading_rate`; without it, those options are ignored.
 - Every option is described in [`dxvk.conf`](dxvk.conf).
+- On Windows, the log (`Wow_d3d9.log`, named after the executable) goes in the game's `Logs`
+  folder, next to the client's own logs, when that folder exists. Without it, it is written in
+  the game's working directory, as upstream does. `DXVK_LOG_PATH` still takes precedence.
 - Online servers: read [Online multi-player games](#online-multi-player-games) below.
   **Use at your own risk.**
 
@@ -51,6 +54,8 @@ dxvk.particleSkipAlphaTested = false
 - Per-sample shading can be skipped, and variable rate shading applied, on transparent passes
   and particles, through the `dxvk.transparent*` and `dxvk.particle*` options.
 - `d3d9.forceSwapchainMSAA` is back. Upstream DXVK removed it.
+- On Windows, with no `DXVK_LOG_PATH`, log files go in a `Logs` folder next to the executable
+  if there is one.
 - A fix in dxbc-spirv for shader inputs that have no interpolation mode, which can be hit when
   sample rate shading is forced. It lives in
   [zxxdev/dxbc-spirv](https://github.com/zxxdev/dxbc-spirv/tree/trpb-v3.2.1) (one commit, based on
