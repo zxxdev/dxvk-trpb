@@ -121,6 +121,27 @@ namespace dxvk {
   }
   
   
+#ifdef _WIN32
+  // The Logs folder next to the executable, or an empty string if there is
+  // no such folder. Nothing is created.
+  static std::string getGameLogsDir() {
+    std::string exePath = env::getExePath();
+    size_t n = exePath.find_last_of("\\/");
+
+    if (n == std::string::npos)
+      return std::string();
+
+    std::string dir = exePath.substr(0, n + 1) + "Logs";
+    DWORD attrs = ::GetFileAttributesW(str::topath(dir.c_str()).c_str());
+
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+      return std::string();
+
+    return dir;
+  }
+#endif
+
+
   std::string Logger::getFileName(const std::string& base) {
     std::string path = env::getEnvVar("DXVK_LOG_PATH");
     
@@ -131,6 +152,12 @@ namespace dxvk {
     // Don't create a log file if we're writing to wine's console output
     if (path.empty() && m_wineLogOutput)
       return std::string();
+
+    // WoW 3.3.5a: with no DXVK_LOG_PATH, write into the Logs folder next to
+    // the game's executable, where the client keeps its own logs, if that
+    // folder exists. Without it, the working directory as before.
+    if (path.empty())
+      path = getGameLogsDir();
 #endif
 
     if (!path.empty() && *path.rbegin() != '/')
