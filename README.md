@@ -1,6 +1,6 @@
 # DXVK for WoW 3.3.5a, with TRPB's transparency patches
 
-[DXVK](https://github.com/doitsujin/dxvk) v3.2 with the transparency patches from
+[DXVK](https://github.com/doitsujin/dxvk) v3.2.1 with the transparency patches from
 [TRPB's fork](https://github.com/TRPB/dxvk) (v3.1.1.1), plus `dxvk.conf` settings for
 World of Warcraft 3.3.5a (32-bit, Direct3D 9).
 
@@ -46,17 +46,17 @@ dxvk.particleSkipAlphaTested = false
 - Online servers: read [Online multi-player games](#online-multi-player-games) below.
   **Use at your own risk.**
 
-## What changed compared to DXVK v3.2
+## What changed compared to DXVK v3.2.1
 
 - Per-sample shading can be skipped, and variable rate shading applied, on transparent passes
   and particles, through the `dxvk.transparent*` and `dxvk.particle*` options.
 - `d3d9.forceSwapchainMSAA` is back. Upstream DXVK removed it.
 - A fix in dxbc-spirv for shader inputs that have no interpolation mode, which can be hit when
   sample rate shading is forced. It lives in
-  [zxxdev/dxbc-spirv](https://github.com/zxxdev/dxbc-spirv/tree/trpb-v3.2) (one commit, based on
+  [zxxdev/dxbc-spirv](https://github.com/zxxdev/dxbc-spirv/tree/trpb-v3.2.1) (one commit, based on
   [TRPB/dxbc-spirv@bbe1e797](https://github.com/TRPB/dxbc-spirv/commit/bbe1e797fd7b358484597589a603d679af01cd45)).
 
-With no `dxvk.conf`, Direct3D 9 games render the same as with upstream DXVK v3.2.
+With no `dxvk.conf`, Direct3D 9 games render the same as with upstream DXVK v3.2.1.
 
 ## Credits
 
