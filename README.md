@@ -1,3 +1,5 @@
+**English** · [Español](README.es.md)
+
 # DXVK for WoW 3.3.5a, with TRPB's transparency patches
 
 [DXVK](https://github.com/doitsujin/dxvk) v3.2.1 with the transparency patches from
